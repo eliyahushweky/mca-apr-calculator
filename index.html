@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MCA APR Calculator</title>
+  <style>
+    :root{--bg:#ffffff;--card:#f7f8fb;--accent:#2563eb;--muted:#666}
+    body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Helvetica,Arial; background:var(--bg); color:#111; margin:0; padding:24px; display:flex; justify-content:center}
+    .wrap{max-width:920px; width:100%}
+    header{display:flex;align-items:flex-start;gap:16px}
+    h1{font-size:20px;margin:0 0 8px 0}
+    p.lead{margin:0;color:var(--muted)}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:18px}
+    label{display:block;font-size:13px;color:#222;margin-bottom:6px}
+    input[type=number], input[type=text], select{width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:15px}
+    button{background:var(--accent);color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:600;cursor:pointer}
+    .card{background:var(--card);padding:18px;border-radius:10px;box-shadow:0 2px 6px rgba(12,20,40,0.04)}
+    .result-line{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed rgba(0,0,0,0.04)}
+    .muted{color:var(--muted);font-size:13px}
+    .small{font-size:13px;color:var(--muted)}
+    @media(max-width:840px){.grid{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>MCA APR Calculator</h1>
+        <p class="lead">Estimate a Regulation Z–style (nominal) APR for MCA/commercial financing (weekly or other periodic payments).</p>
+      </div>
+    </header>
+
+    <div class="grid" style="margin-top:14px;">
+      <div class="card">
+        <label>Amount Financed (net to merchant)</label>
+        <input id="amountFinanced" type="number" value="100000" min="0" />
+
+        <label style="margin-top:12px">Total Payback (sum of all payments)</label>
+        <input id="totalPayback" type="number" value="150000" min="0" />
+
+        <label style="margin-top:12px">Number of Payments</label>
+        <input id="numPayments" type="number" value="24" min="1" />
+
+        <label style="margin-top:12px">Payment Frequency (payments per year)</label>
+        <select id="paymentsPerYear">
+          <option value="52">Weekly (52)</option>
+          <option value="26">Bi-weekly (26)</option>
+          <option value="12">Monthly (12)</option>
+          <option value="365">Daily (365)</option>
+          <option value="52">Custom (enter per-year below)</option>
+        </select>
+
+        <label style="margin-top:12px">Payments per year (override)</label>
+        <input id="paymentsPerYearManual" type="number" value="52" min="1" />
+
+        <div style="display:flex;gap:8px;margin-top:14px">
+          <button onclick="calculateAPR()">Calculate APR</button>
+          <button onclick="resetDefaults()" style="background:#efefef;color:#111">Reset</button>
+        </div>
+
+        <div style="margin-top:12px" class="small">
+          Tip: For weekly payments use <em>52</em> payments/year (California disclosures use a nominal APR = periodic rate × payments-per-year).
+        </div>
+      </div>
+
+      <div class="card" id="resultsCard">
+        <h3 style="margin:0 0 8px 0">Results</h3>
+
+        <div class="result-line"><div class="muted">Computed payment</div><div id="computedPayment" style="font-weight:700">$6,250.00</div></div>
+        <div class="result-line"><div class="muted">Number of payments</div><div id="resNumPayments" style="font-weight:700">24</div></div>
+        <div class="result-line"><div class="muted">Periodic rate</div><div id="periodicRate" style="font-weight:700">—</div></div>
+        <div class="result-line"><div class="muted">Nominal APR (Reg Z style)</div><div id="nominalAPR" style="font-weight:700">—</div></div>
+        <div class="result-line"><div class="muted">Effective APR (compounded)</div><div id="effectiveAPR" style="font-weight:700">—</div></div>
+
+        <div style="margin-top:12px;padding:10px;background:#fff;border-radius:8px">
+          <div class="small">Finance charge (Total payback − Amount financed)</div>
+          <div id="financeCharge" style="font-weight:700;margin-top:6px">$50,000.00</div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;gap:8px">
+          <button onclick="copySummary()">Copy summary</button>
+          <button onclick="downloadHtml()" style="background:#fff;color:#111;border:1px solid #ddd">Download HTML</button>
+        </div>
+
+        <div style="margin-top:12px" class="small">
+          Note: This tool estimates APR using a present-value method (nominal APR = periodic rate × payments-per-year), commonly used for CA SB 1235 disclosures. Always verify final disclosures with counsel.
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  // Present value of an annuity
+  function pv(payment, r, n) {
+    if (Math.abs(r) < 1e-12) return payment * n;
+    return payment * (1 - Math.pow(1 + r, -n)) / r;
+  }
+
+  // Solve for periodic rate r using bisection
+  function solveRate(payment, n, target) {
+    // If payment * n equals target => r = 0
+    if (Math.abs(payment * n - target) < 1e-10) return 0;
+    const f = r => pv(payment, r, n) - target;
+
+    let low = 0;
+    let high = 1; // start at 100% per period
+    // expand high until f(high) < 0 or high is huge
+    let iter = 0;
+    while (f(high) > 0 && iter < 200) { high *= 2; iter++; if (high > 1e6) break; }
+
+    if (!(f(low) >= 0 && f(high) <= 0)) {
+      // fallback to numerical Newton-ish approach
+      let r = 0.05;
+      for (let i = 0; i < 300; i++) {
+        const h = 1e-6;
+        const fr = f(r);
+        const fdr = (f(r + h) - fr) / h;
+        if (Math.abs(fdr) < 1e-12) break;
+        const rNew = r - fr / fdr;
+        if (!isFinite(rNew) || rNew <= -0.999999) break;
+        if (Math.abs(rNew - r) < 1e-12) return rNew;
+        r = rNew;
+      }
+      return null;
+    }
+
+    let a = low, b = high, fa = f(a), fb = f(b);
+    for (let i = 0; i < 300; i++) {
+      const m = (a + b) / 2;
+      const fm = f(m);
+      if (Math.abs(fm) < 1e-12) return m;
+      if (fa * fm > 0) { a = m; fa = fm; } else { b = m; fb = fm; }
+    }
+    return (a + b) / 2;
+  }
+
+  function formatPct(x) {
+    if (x === null || x === undefined || isNaN(x)) return "—";
+    return (x*100).toFixed(3) + "%";
+  }
+
+  function calculateAPR() {
+    const AF = parseFloat(document.getElementById('amountFinanced').value) || 0;
+    const TP = parseFloat(document.getElementById('totalPayback').value) || 0;
+    const N = parseInt(document.getElementById('numPayments').value) || 1;
+    const paymentsPerYearSel = parseInt(document.getElementById('paymentsPerYear').value) || 52;
+    const manualPPY = parseInt(document.getElementById('paymentsPerYearManual').value);
+    const PPY = (manualPPY && manualPPY > 0) ? manualPPY : paymentsPerYearSel;
+
+    if (AF <= 0 || TP <= 0 || N <= 0) {
+      alert('Please enter positive numbers for amount financed, total payback, and number of payments.');
+      return;
+    }
+
+    const payment = TP / N;
+    const r = solveRate(payment, N, AF);
+
+    let nominalAPR = null, effectiveAPR = null;
+    if (r !== null && r !== undefined) {
+      nominalAPR = r * PPY;
+      effectiveAPR = Math.pow(1 + r, PPY) - 1;
+    }
+
+    document.getElementById('computedPayment').innerText = '$' + payment.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+    document.getElementById('resNumPayments').innerText = N;
+    document.getElementById('periodicRate').innerText = r !== null ? formatPct(r) : '—';
+    document.getElementById('nominalAPR').innerText = nominalAPR !== null ? formatPct(nominalAPR) : '—';
+    document.getElementById('effectiveAPR').innerText = effectiveAPR !== null ? formatPct(effectiveAPR) : '—';
+    document.getElementById('financeCharge').innerText = '$' + ((TP - AF) || 0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  }
+
+  function resetDefaults() {
+    document.getElementById('amountFinanced').value = 100000;
+    document.getElementById('totalPayback').value = 150000;
+    document.getElementById('numPayments').value = 24;
+    document.getElementById('paymentsPerYear').value = '52';
+    document.getElementById('paymentsPerYearManual').value = 52;
+    calculateAPR();
+  }
+
+  function copySummary() {
+    const AF = document.getElementById('amountFinanced').value;
+    const TP = document.getElementById('totalPayback').value;
+    const N = document.getElementById('numPayments').value;
+    const payment = (TP / N).toFixed(2);
+    const periodic = document.getElementById('periodicRate').innerText;
+    const nominal = document.getElementById('nominalAPR').innerText;
+    const effective = document.getElementById('effectiveAPR').innerText;
+    const text = `Amount Financed: $${Number(AF).toLocaleString()}\nTotal Payback: $${Number(TP).toLocaleString()}\nNumber of payments: ${N}\nPayment: $${payment}\nPeriodic rate: ${periodic}\nNominal APR: ${nominal}\nEffective APR: ${effective}`;
+    navigator.clipboard.writeText(text).then(()=>alert('Summary copied to clipboard.'));
+  }
+
+  function downloadHtml() {
+    const html = `<!doctype html>\n` + document.documentElement.outerHTML;
+    const blob = new Blob([html], {type: 'text/html'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'mca-apr-calculator.html';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  // initialize
+  calculateAPR();
+</script>
+</body>
+</html>
